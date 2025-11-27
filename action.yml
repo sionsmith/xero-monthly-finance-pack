@@ -1,0 +1,84 @@
+name: 'Xero CFO Reports Archiver'
+description: 'Automatically fetch Xero accounting reports (P&L, Balance Sheet, Bank Summary, Aged AR/AP, Executive Summary) and archive them as structured Markdown and JSON files.'
+author: 'Sion Smith'
+
+branding:
+  icon: 'bar-chart-2'
+  color: 'blue'
+
+inputs:
+  xero-client-id:
+    description: 'Xero OAuth 2.0 Client ID'
+    required: true
+  xero-client-secret:
+    description: 'Xero OAuth 2.0 Client Secret'
+    required: true
+  xero-refresh-token:
+    description: 'Xero OAuth 2.0 Refresh Token (initial token - subsequent tokens are stored in state)'
+    required: true
+  xero-tenant-id:
+    description: 'Xero Tenant ID (organisation ID)'
+    required: true
+  from-date:
+    description: 'Report start date (YYYY-MM-DD). Defaults to start of current month.'
+    required: false
+  to-date:
+    description: 'Report end date (YYYY-MM-DD). Defaults to today.'
+    required: false
+  output-dir:
+    description: 'Output directory for reports (relative to repo root)'
+    required: false
+    default: 'xero-reports'
+
+outputs:
+  reports-generated:
+    description: 'Number of reports successfully generated'
+    value: ${{ steps.sync.outputs.reports_generated }}
+  reports-failed:
+    description: 'Number of reports that failed to generate'
+    value: ${{ steps.sync.outputs.reports_failed }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        cd ${{ github.action_path }}
+        npm ci
+
+    - name: Build TypeScript
+      shell: bash
+      run: |
+        cd ${{ github.action_path }}
+        npm run build
+
+    - name: Fetch Xero reports
+      id: sync
+      shell: bash
+      env:
+        XERO_CLIENT_ID: ${{ inputs.xero-client-id }}
+        XERO_CLIENT_SECRET: ${{ inputs.xero-client-secret }}
+        XERO_REFRESH_TOKEN: ${{ inputs.xero-refresh-token }}
+        XERO_TENANT_ID: ${{ inputs.xero-tenant-id }}
+        FROM_DATE: ${{ inputs.from-date }}
+        TO_DATE: ${{ inputs.to-date }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        WORKSPACE_DIR: ${{ github.workspace }}
+      run: |
+        cd ${{ github.action_path }}
+        node dist/index.js
+
+        # Set outputs from state file
+        if [ -f "${{ github.workspace }}/.state.json" ]; then
+          REPORTS_GENERATED=$(cat ${{ github.workspace }}/.state.json | jq '.statistics.totalReports // 0')
+          echo "reports_generated=$REPORTS_GENERATED" >> $GITHUB_OUTPUT
+        fi
+
+        REPORTS_FAILED=$(cat ${{ github.workspace }}/.state.json | jq '.statistics.consecutiveFailures // 0')
+        echo "reports_failed=$REPORTS_FAILED" >> $GITHUB_OUTPUT

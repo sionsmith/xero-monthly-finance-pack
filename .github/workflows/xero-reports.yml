@@ -1,0 +1,72 @@
+name: Sync Xero Reports
+
+on:
+  # Run daily at 2am UTC
+  schedule:
+    - cron: '0 2 * * *'
+
+  # Allow manual trigger with optional date range
+  workflow_dispatch:
+    inputs:
+      from_date:
+        description: 'Report start date (YYYY-MM-DD)'
+        required: false
+        type: string
+      to_date:
+        description: 'Report end date (YYYY-MM-DD)'
+        required: false
+        type: string
+
+# Prevent overlapping runs
+concurrency:
+  group: xero-reports-archiver
+  cancel-in-progress: false
+
+jobs:
+  sync-reports:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch Xero Reports
+        uses: ./
+        with:
+          xero-client-id: ${{ secrets.XERO_CLIENT_ID }}
+          xero-client-secret: ${{ secrets.XERO_CLIENT_SECRET }}
+          xero-refresh-token: ${{ secrets.XERO_REFRESH_TOKEN }}
+          xero-tenant-id: ${{ secrets.XERO_TENANT_ID }}
+          from-date: ${{ inputs.from_date }}
+          to-date: ${{ inputs.to_date }}
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Commit and push changes
+        run: |
+          # Check if there are any changes to commit
+          if [ -n "$(git status --porcelain)" ]; then
+            # Count new report files
+            NEW_FILES=$(git status --porcelain | grep -E "^\?\?" | grep -E "\.(md|json)$" | wc -l | tr -d ' ')
+
+            # Stage all changes
+            git add xero-reports/ .state.json
+
+            # Create commit with descriptive message
+            git commit -m "chore: sync xero reports - $(date -u +'%Y-%m-%d %H:%M UTC')
+
+            Added/updated ${NEW_FILES} report files
+
+            🤖 Automated by Xero CFO Reports Archiver"
+
+            # Push changes
+            git push
+          else
+            echo "No changes to commit"
+          fi
